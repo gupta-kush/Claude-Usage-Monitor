@@ -20,6 +20,7 @@ pub enum PollError {
     NoCredentials,
     TokenExpired,
     AuthRequired,
+    RateLimited,
     RequestFailed,
     NoSpendData,
 }
@@ -120,6 +121,7 @@ fn fetch_spend(token: &str) -> Result<SpendSnapshot, PollError> {
         Err(ureq::Error::Status(code, _)) if code == 401 || code == 403 => {
             return Err(PollError::AuthRequired);
         }
+        Err(ureq::Error::Status(429, _)) => return Err(PollError::RateLimited),
         Err(_) => return Err(PollError::RequestFailed),
     };
 
@@ -173,6 +175,62 @@ fn parse_spend(body: &str) -> Option<SpendSnapshot> {
     }
 
     None
+}
+
+// --- Snapshot cache: survive restarts and outages with last-known values ---
+
+#[derive(serde::Serialize, Deserialize)]
+struct CachedSnapshot {
+    used_minor: f64,
+    limit_minor: Option<f64>,
+    percent: Option<f64>,
+    currency: String,
+    limit_reached: bool,
+    fetched_at_unix: u64,
+}
+
+fn cache_path() -> Option<std::path::PathBuf> {
+    Some(
+        dirs::config_dir()?
+            .join("ClaudeMonthlyMonitor")
+            .join("last_snapshot.json"),
+    )
+}
+
+pub fn save_cache(snap: &SpendSnapshot) {
+    let Some(path) = cache_path() else { return };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let cached = CachedSnapshot {
+        used_minor: snap.used_minor,
+        limit_minor: snap.limit_minor,
+        percent: snap.percent,
+        currency: snap.currency.clone(),
+        limit_reached: snap.limit_reached,
+        fetched_at_unix: snap
+            .fetched_at
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+    };
+    if let Ok(json) = serde_json::to_string(&cached) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+pub fn load_cache() -> Option<SpendSnapshot> {
+    let content = std::fs::read_to_string(cache_path()?).ok()?;
+    let cached: CachedSnapshot = serde_json::from_str(&content).ok()?;
+    Some(SpendSnapshot {
+        used_minor: cached.used_minor,
+        limit_minor: cached.limit_minor,
+        percent: cached.percent,
+        currency: cached.currency,
+        severity: None,
+        limit_reached: cached.limit_reached,
+        fetched_at: std::time::UNIX_EPOCH + Duration::from_secs(cached.fetched_at_unix),
+    })
 }
 
 fn build_agent() -> Result<ureq::Agent, PollError> {

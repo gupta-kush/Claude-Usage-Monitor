@@ -123,10 +123,14 @@ pub fn run() {
         let taskbar_created_msg =
             RegisterWindowMessageW(PCWSTR::from_raw(wide("TaskbarCreated").as_ptr()));
 
+        // Seed with the last-known snapshot (marked stale) so a launch during
+        // an outage or rate-limit window shows real dollars, not "no data".
+        let cached = poller::load_cache();
+        let seed_error = cached.as_ref().map(|_| PollError::RequestFailed);
         APP_STATE = Some(AppState {
             shared: Arc::new(Mutex::new(Shared {
-                snapshot: None,
-                last_error: None,
+                snapshot: cached,
+                last_error: seed_error,
             })),
             refresh_now: Arc::new(AtomicBool::new(false)),
             settings: settings::load(),
@@ -303,23 +307,37 @@ fn spawn_poll_thread(hwnd: HWND, shared: Arc<Mutex<Shared>>, refresh_now: Arc<At
     let hwnd_raw = hwnd.0 as isize;
     std::thread::spawn(move || {
         let hwnd = HWND(hwnd_raw as *mut _);
+        let mut consecutive_failures: u32 = 0;
         loop {
             let result = poller::poll();
             {
                 let mut guard = shared.lock().unwrap();
                 match result {
                     Ok(snapshot) => {
+                        poller::save_cache(&snapshot);
                         guard.snapshot = Some(snapshot);
                         guard.last_error = None;
+                        consecutive_failures = 0;
                     }
-                    Err(e) => guard.last_error = Some(e),
+                    Err(e) => {
+                        guard.last_error = Some(e);
+                        consecutive_failures = consecutive_failures.saturating_add(1);
+                    }
                 }
             }
             unsafe {
                 let _ = PostMessageW(hwnd, WM_APP_USAGE_UPDATED, WPARAM(0), LPARAM(0));
             }
 
-            let interval = Duration::from_secs(current_poll_interval().max(10));
+            // Exponential backoff on failures (60s → 2m → 4m → 8m, cap 10m)
+            // so a rate-limited or down endpoint isn't hammered.
+            let base = current_poll_interval().max(10);
+            let interval_secs = if consecutive_failures == 0 {
+                base
+            } else {
+                (base * 2u64.pow(consecutive_failures.min(4))).min(600)
+            };
+            let interval = Duration::from_secs(interval_secs);
             let start = std::time::Instant::now();
             while start.elapsed() < interval {
                 if refresh_now.swap(false, Ordering::SeqCst) {
@@ -562,6 +580,9 @@ fn paint(hwnd: HWND) {
                             s.percent.unwrap_or(0.0),
                             err.is_some(),
                         ),
+                        (None, Some(PollError::RateLimited)) => {
+                            ("rate limited…".to_string(), String::new(), 0.0, true)
+                        }
                         (None, Some(_)) => {
                             ("no data".to_string(), String::new(), 0.0, true)
                         }
