@@ -26,8 +26,20 @@ const CLASS_NAME: &str = "ClaudeMonthlyMonitorWidget";
 const WINDOW_TITLE: &str = "Claude Monthly Monitor";
 
 // Base (96-dpi) widget size.
-const BASE_W: i32 = 170;
+const BASE_W: i32 = 230;
 const BASE_H: i32 = 40;
+
+// CodeZeno row geometry (MIT): 10 rounded segments + right-side value text.
+const SEG_W: i32 = 10;
+const SEG_H: i32 = 13;
+const SEG_GAP: i32 = 1;
+const SEG_COUNT: i32 = 10;
+const CORNER_RADIUS: i32 = 2;
+const PAD: i32 = 6;
+const LABEL_W: i32 = 26;
+const LABEL_MARGIN: i32 = 8;
+const BAR_RIGHT_MARGIN: i32 = 6;
+const TEXT_W: i32 = 70;
 
 // CodeZeno palette (MIT), theme-aware — Claude terracotta accent (#D97757)
 // with light/dark text and track shades. The "background" is a color key:
@@ -41,11 +53,12 @@ fn key_color(is_dark: bool) -> u32 {
     }
 }
 
+// CodeZeno's row text shades: muted grey on dark, dark grey on light.
 fn text_color(is_dark: bool) -> u32 {
     if is_dark {
-        rgb((0xF5, 0xF5, 0xF5))
+        rgb((0x88, 0x88, 0x88))
     } else {
-        rgb((0x1F, 0x1F, 0x1F))
+        rgb((0x40, 0x40, 0x40))
     }
 }
 
@@ -568,8 +581,9 @@ fn paint(hwnd: HWND) {
         FillRect(mem_dc, &rect, bg);
         let _ = DeleteObject(bg);
 
-        // Left: dollar values. Right: percent of limit.
-        let (left_text, right_text, percent, stale) = {
+        // CodeZeno-style single row: "30d" label, 10 rounded segments,
+        // "26% · 21d" value text. Dollar detail lives in the tray tooltip.
+        let (percent, value_text, stale) = {
             match state() {
                 Some(state) => {
                     let guard = state.shared.lock().unwrap();
@@ -584,42 +598,34 @@ fn paint(hwnd: HWND) {
                                 .map(|d| d > Duration::from_secs(30 * 60))
                                 .unwrap_or(true);
                             (
-                                format!("{} / {}", s.used_display(), s.limit_display()),
-                                s.percent_display(),
                                 s.percent.unwrap_or(0.0),
+                                format!("{} · {}", s.percent_display(), reset_remaining_text()),
                                 err.is_some() && old,
                             )
                         }
                         (None, Some(PollError::RateLimited)) => {
-                            ("rate limited…".to_string(), String::new(), 0.0, true)
+                            (0.0, "rate limited".to_string(), true)
                         }
-                        (None, Some(_)) => {
-                            ("no data".to_string(), String::new(), 0.0, true)
-                        }
-                        (None, None) => {
-                            ("loading…".to_string(), String::new(), 0.0, false)
-                        }
+                        (None, Some(_)) => (0.0, "no data".to_string(), true),
+                        (None, None) => (0.0, "loading…".to_string(), false),
                     }
                 }
-                None => ("loading…".to_string(), String::new(), 0.0, false),
+                None => (0.0, "loading…".to_string(), false),
             }
         };
 
         let dpi = GetDpiForWindow(hwnd);
         let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
-        let pad = (8.0 * scale) as i32;
-        let bar_h = (5.0 * scale).max(3.0) as i32;
+        let sc = |px: i32| (px as f32 * scale).round() as i32;
 
-        // Text row (upper area): Segoe UI Variable at the display's true DPI,
-        // slightly larger + semibold for legibility over the taskbar.
-        let font_h = -((if dpi == 0 { 96 } else { dpi } as i32 * 13) / 96);
+        let font_h = -((if dpi == 0 { 96 } else { dpi } as i32 * 12) / 96);
         let face = wide("Segoe UI Variable");
         let font = CreateFontW(
             font_h,
             0,
             0,
             0,
-            FW_SEMIBOLD.0 as i32,
+            FW_NORMAL.0 as i32,
             0,
             0,
             0,
@@ -634,75 +640,104 @@ fn paint(hwnd: HWND) {
         );
         let old_font = SelectObject(mem_dc, font);
         SetBkMode(mem_dc, TRANSPARENT);
-        SetTextColor(
-            mem_dc,
-            COLORREF(if stale {
-                dim_color(is_dark)
-            } else {
-                text_color(is_dark)
-            }),
-        );
-        let mut left_rect = RECT {
-            left: pad,
-            top: 0,
-            right: w - pad,
-            bottom: h - pad - bar_h,
+        let row_text_color = if stale {
+            dim_color(is_dark)
+        } else {
+            text_color(is_dark)
         };
-        let mut left_w: Vec<u16> = left_text.encode_utf16().collect();
+        SetTextColor(mem_dc, COLORREF(row_text_color));
+
+        let seg_h = sc(SEG_H);
+        let row_y = (h - seg_h) / 2;
+
+        // Label: "30d".
+        let mut label_rect = RECT {
+            left: sc(PAD),
+            top: row_y,
+            right: sc(PAD) + sc(LABEL_W),
+            bottom: row_y + seg_h,
+        };
+        let mut label_w: Vec<u16> = "30d".encode_utf16().collect();
         DrawTextW(
             mem_dc,
-            &mut left_w,
-            &mut left_rect,
-            DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS,
+            &mut label_w,
+            &mut label_rect,
+            DT_SINGLELINE | DT_VCENTER | DT_LEFT,
         );
-        if !right_text.is_empty() {
-            let mut right_rect = RECT {
-                left: pad,
-                top: 0,
-                right: w - pad,
-                bottom: h - pad - bar_h,
+
+        // Segmented bar (CodeZeno, MIT): each segment fully filled, empty, or
+        // partially filled with the fill clipped to the segment's round rect.
+        let accent = if stale { dim_color(is_dark) } else { claude_orange() };
+        let track = track_color(is_dark);
+        let bar_x = sc(PAD) + sc(LABEL_W) + sc(LABEL_MARGIN);
+        let seg_w = sc(SEG_W);
+        let seg_gap = sc(SEG_GAP).max(1);
+        let corner_r = sc(CORNER_RADIUS);
+        let percent_clamped = percent.clamp(0.0, 100.0);
+        let segment_percent = 100.0 / SEG_COUNT as f64;
+
+        for i in 0..SEG_COUNT {
+            let seg_x = bar_x + i * (seg_w + seg_gap);
+            let seg_start = (i as f64) * segment_percent;
+            let seg_end = seg_start + segment_percent;
+            let seg_rect = RECT {
+                left: seg_x,
+                top: row_y,
+                right: seg_x + seg_w,
+                bottom: row_y + seg_h,
             };
-            let mut right_w: Vec<u16> = right_text.encode_utf16().collect();
-            DrawTextW(
-                mem_dc,
-                &mut right_w,
-                &mut right_rect,
-                DT_SINGLELINE | DT_VCENTER | DT_RIGHT,
-            );
+
+            if percent_clamped >= seg_end {
+                draw_rounded_rect(mem_dc, &seg_rect, accent, corner_r);
+            } else if percent_clamped <= seg_start {
+                draw_rounded_rect(mem_dc, &seg_rect, track, corner_r);
+            } else {
+                draw_rounded_rect(mem_dc, &seg_rect, track, corner_r);
+                let fraction = (percent_clamped - seg_start) / segment_percent;
+                let fill_width = (seg_w as f64 * fraction) as i32;
+                if fill_width > 0 {
+                    let fill_rect = RECT {
+                        left: seg_x,
+                        top: row_y,
+                        right: seg_x + fill_width,
+                        bottom: row_y + seg_h,
+                    };
+                    let rgn = CreateRoundRectRgn(
+                        seg_rect.left,
+                        seg_rect.top,
+                        seg_rect.right + 1,
+                        seg_rect.bottom + 1,
+                        corner_r * 2,
+                        corner_r * 2,
+                    );
+                    let _ = SelectClipRgn(mem_dc, rgn);
+                    let brush = CreateSolidBrush(COLORREF(accent));
+                    FillRect(mem_dc, &fill_rect, brush);
+                    let _ = DeleteObject(brush);
+                    let _ = SelectClipRgn(mem_dc, HRGN::default());
+                    let _ = DeleteObject(rgn);
+                }
+            }
         }
+
+        // Value text: "26% · 21d".
+        let text_x = bar_x + SEG_COUNT * (seg_w + seg_gap) - seg_gap + sc(BAR_RIGHT_MARGIN);
+        let mut value_rect = RECT {
+            left: text_x,
+            top: row_y,
+            right: text_x + sc(TEXT_W),
+            bottom: row_y + seg_h,
+        };
+        let mut value_w: Vec<u16> = value_text.encode_utf16().collect();
+        DrawTextW(
+            mem_dc,
+            &mut value_w,
+            &mut value_rect,
+            DT_SINGLELINE | DT_VCENTER | DT_LEFT,
+        );
+
         SelectObject(mem_dc, old_font);
         let _ = DeleteObject(font);
-
-        // Slim bar (lower area): grey track + orange fill.
-        let bar_top = h - pad - bar_h;
-        let track_rect = RECT {
-            left: pad,
-            top: bar_top,
-            right: w - pad,
-            bottom: bar_top + bar_h,
-        };
-        let track = CreateSolidBrush(COLORREF(track_color(is_dark)));
-        FillRect(mem_dc, &track_rect, track);
-        let _ = DeleteObject(track);
-
-        let bar_w = w - 2 * pad;
-        let fill_w = ((bar_w as f64) * (percent / 100.0).clamp(0.0, 1.0)) as i32;
-        if fill_w > 0 {
-            let fill_rect = RECT {
-                left: pad,
-                top: bar_top,
-                right: pad + fill_w,
-                bottom: bar_top + bar_h,
-            };
-            let fill_color = if stale {
-                dim_color(is_dark)
-            } else {
-                claude_orange()
-            };
-            let fill = CreateSolidBrush(COLORREF(fill_color));
-            FillRect(mem_dc, &fill_rect, fill);
-            let _ = DeleteObject(fill);
-        }
 
         let _ = BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
         SelectObject(mem_dc, old_bmp);
@@ -710,5 +745,41 @@ fn paint(hwnd: HWND) {
         let _ = DeleteDC(mem_dc);
 
         let _ = EndPaint(hwnd, &ps);
+    }
+}
+
+/// Filled rounded rect via a region (CodeZeno, MIT).
+fn draw_rounded_rect(hdc: HDC, rect: &RECT, color: u32, radius: i32) {
+    unsafe {
+        let brush = CreateSolidBrush(COLORREF(color));
+        let rgn = CreateRoundRectRgn(
+            rect.left,
+            rect.top,
+            rect.right + 1,
+            rect.bottom + 1,
+            radius * 2,
+            radius * 2,
+        );
+        let _ = FillRgn(hdc, rgn, brush);
+        let _ = DeleteObject(rgn);
+        let _ = DeleteObject(brush);
+    }
+}
+
+/// "21d" / "5h" until the monthly spend reset (1st of next month, UTC).
+fn reset_remaining_text() -> String {
+    let Some(reset) = poller::next_month_reset_utc() else {
+        return String::new();
+    };
+    match reset.duration_since(std::time::SystemTime::now()) {
+        Ok(d) => {
+            let days = d.as_secs() / 86_400;
+            if days >= 1 {
+                format!("{days}d")
+            } else {
+                format!("{}h", (d.as_secs() / 3_600).max(1))
+            }
+        }
+        Err(_) => String::new(),
     }
 }
