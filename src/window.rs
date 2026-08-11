@@ -26,20 +26,20 @@ const CLASS_NAME: &str = "ClaudeMonthlyMonitorWidget";
 const WINDOW_TITLE: &str = "Claude Monthly Monitor";
 
 // Base (96-dpi) widget size.
-const BASE_W: i32 = 230;
+const BASE_W: i32 = 206;
 const BASE_H: i32 = 40;
 
-// CodeZeno row geometry (MIT): 10 rounded segments + right-side value text.
+// CodeZeno row geometry (MIT): 10 rounded segments, percent left, days right.
 const SEG_W: i32 = 10;
 const SEG_H: i32 = 13;
 const SEG_GAP: i32 = 1;
 const SEG_COUNT: i32 = 10;
 const CORNER_RADIUS: i32 = 2;
 const PAD: i32 = 6;
-const LABEL_W: i32 = 26;
+const PCT_W: i32 = 36;
 const LABEL_MARGIN: i32 = 8;
 const BAR_RIGHT_MARGIN: i32 = 6;
-const TEXT_W: i32 = 70;
+const DAYS_W: i32 = 36;
 
 // CodeZeno palette (MIT), theme-aware — Claude terracotta accent (#D97757)
 // with light/dark text and track shades. The "background" is a color key:
@@ -581,9 +581,10 @@ fn paint(hwnd: HWND) {
         FillRect(mem_dc, &rect, bg);
         let _ = DeleteObject(bg);
 
-        // CodeZeno-style single row: "30d" label, 10 rounded segments,
-        // "26% · 21d" value text. Dollar detail lives in the tray tooltip.
-        let (percent, value_text, stale) = {
+        // CodeZeno-style single row: percent used, 10 rounded segments, days
+        // until the monthly reset. Dollar detail lives in the tray tooltip.
+        // `message` (when set) replaces the whole row with a status string.
+        let (percent, pct_text, days_text, message, stale) = {
             match state() {
                 Some(state) => {
                     let guard = state.shared.lock().unwrap();
@@ -599,18 +600,24 @@ fn paint(hwnd: HWND) {
                                 .unwrap_or(true);
                             (
                                 s.percent.unwrap_or(0.0),
-                                format!("{} · {}", s.percent_display(), reset_remaining_text()),
+                                s.percent_display(),
+                                reset_remaining_text(),
+                                None,
                                 err.is_some() && old,
                             )
                         }
                         (None, Some(PollError::RateLimited)) => {
-                            (0.0, "rate limited".to_string(), true)
+                            (0.0, String::new(), String::new(), Some("rate limited"), true)
                         }
-                        (None, Some(_)) => (0.0, "no data".to_string(), true),
-                        (None, None) => (0.0, "loading…".to_string(), false),
+                        (None, Some(_)) => {
+                            (0.0, String::new(), String::new(), Some("no data"), true)
+                        }
+                        (None, None) => {
+                            (0.0, String::new(), String::new(), Some("loading…"), false)
+                        }
                     }
                 }
-                None => (0.0, "loading…".to_string(), false),
+                None => (0.0, String::new(), String::new(), Some("loading…"), false),
             }
         };
 
@@ -632,9 +639,10 @@ fn paint(hwnd: HWND) {
             DEFAULT_CHARSET.0 as u32,
             OUT_DEFAULT_PRECIS.0 as u32,
             CLIP_DEFAULT_PRECIS.0 as u32,
-            // ClearType subpixel rendering leaves colored fringes over a
-            // color-keyed transparent background; greyscale AA does not.
-            ANTIALIASED_QUALITY.0 as u32,
+            // ClearType for maximum sharpness (matches the taskbar clock).
+            // Its subpixel fringes blend into the key color, which tracks the
+            // taskbar tone per theme.
+            CLEARTYPE_QUALITY.0 as u32,
             DEFAULT_PITCH.0 as u32,
             PCWSTR::from_raw(face.as_ptr()),
         );
@@ -650,26 +658,51 @@ fn paint(hwnd: HWND) {
         let seg_h = sc(SEG_H);
         let row_y = (h - seg_h) / 2;
 
-        // Label: "30d".
-        let mut label_rect = RECT {
+        // Status message replaces the whole row (no snapshot to render).
+        if let Some(message) = message {
+            let mut msg_rect = RECT {
+                left: sc(PAD),
+                top: row_y,
+                right: w - sc(PAD),
+                bottom: row_y + seg_h,
+            };
+            let mut msg_w: Vec<u16> = message.encode_utf16().collect();
+            DrawTextW(
+                mem_dc,
+                &mut msg_w,
+                &mut msg_rect,
+                DT_SINGLELINE | DT_VCENTER | DT_CENTER,
+            );
+            SelectObject(mem_dc, old_font);
+            let _ = DeleteObject(font);
+            let _ = BitBlt(hdc, 0, 0, w, h, mem_dc, 0, 0, SRCCOPY);
+            SelectObject(mem_dc, old_bmp);
+            let _ = DeleteObject(bmp);
+            let _ = DeleteDC(mem_dc);
+            let _ = EndPaint(hwnd, &ps);
+            return;
+        }
+
+        // Percent used, left of the bar (right-aligned against it).
+        let mut pct_rect = RECT {
             left: sc(PAD),
             top: row_y,
-            right: sc(PAD) + sc(LABEL_W),
+            right: sc(PAD) + sc(PCT_W),
             bottom: row_y + seg_h,
         };
-        let mut label_w: Vec<u16> = "30d".encode_utf16().collect();
+        let mut pct_w: Vec<u16> = pct_text.encode_utf16().collect();
         DrawTextW(
             mem_dc,
-            &mut label_w,
-            &mut label_rect,
-            DT_SINGLELINE | DT_VCENTER | DT_LEFT,
+            &mut pct_w,
+            &mut pct_rect,
+            DT_SINGLELINE | DT_VCENTER | DT_RIGHT,
         );
 
         // Segmented bar (CodeZeno, MIT): each segment fully filled, empty, or
         // partially filled with the fill clipped to the segment's round rect.
         let accent = if stale { dim_color(is_dark) } else { claude_orange() };
         let track = track_color(is_dark);
-        let bar_x = sc(PAD) + sc(LABEL_W) + sc(LABEL_MARGIN);
+        let bar_x = sc(PAD) + sc(PCT_W) + sc(LABEL_MARGIN);
         let seg_w = sc(SEG_W);
         let seg_gap = sc(SEG_GAP).max(1);
         let corner_r = sc(CORNER_RADIUS);
@@ -720,19 +753,19 @@ fn paint(hwnd: HWND) {
             }
         }
 
-        // Value text: "26% · 21d".
+        // Days remaining, right of the bar.
         let text_x = bar_x + SEG_COUNT * (seg_w + seg_gap) - seg_gap + sc(BAR_RIGHT_MARGIN);
-        let mut value_rect = RECT {
+        let mut days_rect = RECT {
             left: text_x,
             top: row_y,
-            right: text_x + sc(TEXT_W),
+            right: text_x + sc(DAYS_W),
             bottom: row_y + seg_h,
         };
-        let mut value_w: Vec<u16> = value_text.encode_utf16().collect();
+        let mut days_w: Vec<u16> = days_text.encode_utf16().collect();
         DrawTextW(
             mem_dc,
-            &mut value_w,
-            &mut value_rect,
+            &mut days_w,
+            &mut days_rect,
             DT_SINGLELINE | DT_VCENTER | DT_LEFT,
         );
 
