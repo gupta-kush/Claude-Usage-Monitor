@@ -29,12 +29,37 @@ const WINDOW_TITLE: &str = "Claude Monthly Monitor";
 const BASE_W: i32 = 170;
 const BASE_H: i32 = 40;
 
-// CodeZeno palette (MIT) — Claude brand terracotta (#D97757, see
-// claude_orange()) + dark widget chrome.
-const COL_BG: (u8, u8, u8) = (0x1C, 0x1C, 0x1C);
-const COL_TRACK: (u8, u8, u8) = (0x40, 0x40, 0x40);
-const COL_TEXT: (u8, u8, u8) = (0xF5, 0xF5, 0xF5);
-const COL_TEXT_DIM: (u8, u8, u8) = (0xAA, 0xAA, 0xAA);
+// CodeZeno palette (MIT), theme-aware — Claude terracotta accent (#D97757)
+// with light/dark text and track shades. The "background" is a color key:
+// pixels painted in it are fully transparent, so the taskbar shows through.
+fn key_color(is_dark: bool) -> u32 {
+    // Near the taskbar tone per theme, so antialiased text fringes blend in.
+    if is_dark {
+        rgb((0x1C, 0x1C, 0x1C))
+    } else {
+        rgb((0xF3, 0xF3, 0xF3))
+    }
+}
+
+fn text_color(is_dark: bool) -> u32 {
+    if is_dark {
+        rgb((0xF5, 0xF5, 0xF5))
+    } else {
+        rgb((0x1F, 0x1F, 0x1F))
+    }
+}
+
+fn dim_color(_is_dark: bool) -> u32 {
+    rgb((0x88, 0x88, 0x88))
+}
+
+fn track_color(is_dark: bool) -> u32 {
+    if is_dark {
+        rgb((0x44, 0x44, 0x44))
+    } else {
+        rgb((0xAA, 0xAA, 0xAA))
+    }
+}
 
 const WM_APP_USAGE_UPDATED: u32 = 0x8000 + 1; // WM_APP + 1
 const WM_APP_REPOSITION: u32 = 0x8000 + 2;
@@ -55,6 +80,7 @@ struct AppState {
     refresh_now: Arc<AtomicBool>,
     settings: Settings,
     taskbar_created_msg: u32,
+    is_dark: bool,
     _tray_hook: Option<HWINEVENTHOOK>,
     dragging: bool,
     drag_moved: bool,
@@ -99,6 +125,7 @@ pub fn run() {
             refresh_now: Arc::new(AtomicBool::new(false)),
             settings: settings::load(),
             taskbar_created_msg,
+            is_dark: crate::theme::is_dark_mode(),
             _tray_hook: None,
             dragging: false,
             drag_moved: false,
@@ -130,7 +157,7 @@ pub fn run() {
         };
         crate::diag::log("window created");
         MAIN_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
-        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+        apply_color_key(hwnd);
 
         install_tray_hook();
         position_over_taskbar(hwnd);
@@ -161,6 +188,30 @@ pub fn run() {
 
 fn primary_taskbar() -> Option<TaskbarWindow> {
     native_interop::find_taskbars().into_iter().next()
+}
+
+/// Make every pixel painted in the theme key color fully transparent.
+fn apply_color_key(hwnd: HWND) {
+    let is_dark = state().map(|s| s.is_dark).unwrap_or(true);
+    unsafe {
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(key_color(is_dark)), 0, LWA_COLORKEY);
+    }
+}
+
+/// Re-read the system theme; on change, update the color key and repaint.
+fn refresh_theme(hwnd: HWND) {
+    let new_dark = crate::theme::is_dark_mode();
+    let changed = state().map(|s| {
+        let changed = s.is_dark != new_dark;
+        s.is_dark = new_dark;
+        changed
+    });
+    if changed.unwrap_or(false) {
+        apply_color_key(hwnd);
+        unsafe {
+            let _ = InvalidateRect(hwnd, None, true);
+        }
+    }
 }
 
 unsafe extern "system" fn on_tray_location_changed(
@@ -307,9 +358,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             if wparam.0 == TIMER_REPOSITION_FALLBACK
                 && state().map(|s| !s.dragging).unwrap_or(true)
             {
+                refresh_theme(hwnd);
                 position_over_taskbar(hwnd);
             }
             LRESULT(0)
+        }
+        WM_SETTINGCHANGE => {
+            // Fires on light/dark theme switches (ImmersiveColorSet).
+            refresh_theme(hwnd);
+            DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         tray::WM_APP_TRAY => {
             let event = (lparam.0 as u32) & 0xFFFF;
@@ -479,8 +536,11 @@ fn paint(hwnd: HWND) {
         let bmp = CreateCompatibleBitmap(hdc, w, h);
         let old_bmp = SelectObject(mem_dc, bmp);
 
-        // Widget chrome: dark rounded card, like CodeZeno.
-        let bg = CreateSolidBrush(COLORREF(rgb(COL_BG)));
+        let is_dark = state().map(|s| s.is_dark).unwrap_or(true);
+
+        // "Background" = the color key → rendered fully transparent, so the
+        // taskbar shows through (no card/box).
+        let bg = CreateSolidBrush(COLORREF(key_color(is_dark)));
         FillRect(mem_dc, &rect, bg);
         let _ = DeleteObject(bg);
 
@@ -527,7 +587,9 @@ fn paint(hwnd: HWND) {
             DEFAULT_CHARSET.0 as u32,
             OUT_DEFAULT_PRECIS.0 as u32,
             CLIP_DEFAULT_PRECIS.0 as u32,
-            CLEARTYPE_QUALITY.0 as u32,
+            // ClearType subpixel rendering leaves colored fringes over a
+            // color-keyed transparent background; greyscale AA does not.
+            ANTIALIASED_QUALITY.0 as u32,
             DEFAULT_PITCH.0 as u32,
             PCWSTR::from_raw(face.as_ptr()),
         );
@@ -535,7 +597,11 @@ fn paint(hwnd: HWND) {
         SetBkMode(mem_dc, TRANSPARENT);
         SetTextColor(
             mem_dc,
-            COLORREF(if stale { rgb(COL_TEXT_DIM) } else { rgb(COL_TEXT) }),
+            COLORREF(if stale {
+                dim_color(is_dark)
+            } else {
+                text_color(is_dark)
+            }),
         );
         let mut text_rect = RECT {
             left: pad,
@@ -561,7 +627,7 @@ fn paint(hwnd: HWND) {
             right: w - pad,
             bottom: bar_top + bar_h,
         };
-        let track = CreateSolidBrush(COLORREF(rgb(COL_TRACK)));
+        let track = CreateSolidBrush(COLORREF(track_color(is_dark)));
         FillRect(mem_dc, &track_rect, track);
         let _ = DeleteObject(track);
 
@@ -575,7 +641,7 @@ fn paint(hwnd: HWND) {
                 bottom: bar_top + bar_h,
             };
             let fill_color = if stale {
-                rgb(COL_TEXT_DIM)
+                dim_color(is_dark)
             } else {
                 claude_orange()
             };
