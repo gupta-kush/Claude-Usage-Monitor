@@ -102,6 +102,12 @@ fn state() -> Option<&'static mut AppState> {
 
 pub fn run() {
     unsafe {
+        // Render at native resolution on scaled displays — without this,
+        // Windows bitmap-stretches the window and the text looks blurry.
+        let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
+            windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        );
+
         let hinstance = GetModuleHandleW(None).unwrap_or_default();
         let class_name = wide(CLASS_NAME);
 
@@ -544,26 +550,27 @@ fn paint(hwnd: HWND) {
         FillRect(mem_dc, &rect, bg);
         let _ = DeleteObject(bg);
 
-        let (text, percent, stale) = {
+        // Left: dollar values. Right: percent of limit.
+        let (left_text, right_text, percent, stale) = {
             match state() {
                 Some(state) => {
                     let guard = state.shared.lock().unwrap();
                     match (&guard.snapshot, &guard.last_error) {
                         (Some(s), err) => (
-                            format!(
-                                "{} / {}  ({})",
-                                s.used_display(),
-                                s.limit_display(),
-                                s.percent_display()
-                            ),
+                            format!("{} / {}", s.used_display(), s.limit_display()),
+                            s.percent_display(),
                             s.percent.unwrap_or(0.0),
                             err.is_some(),
                         ),
-                        (None, Some(_)) => ("no data".to_string(), 0.0, true),
-                        (None, None) => ("loading…".to_string(), 0.0, false),
+                        (None, Some(_)) => {
+                            ("no data".to_string(), String::new(), 0.0, true)
+                        }
+                        (None, None) => {
+                            ("loading…".to_string(), String::new(), 0.0, false)
+                        }
                     }
                 }
-                None => ("loading…".to_string(), 0.0, false),
+                None => ("loading…".to_string(), String::new(), 0.0, false),
             }
         };
 
@@ -572,15 +579,16 @@ fn paint(hwnd: HWND) {
         let pad = (8.0 * scale) as i32;
         let bar_h = (5.0 * scale).max(3.0) as i32;
 
-        // Text row (upper area).
-        let font_h = -((if dpi == 0 { 96 } else { dpi } as i32 * 11) / 96);
-        let face = wide("Segoe UI");
+        // Text row (upper area). Match the taskbar clock: Segoe UI Variable,
+        // regular weight, at the display's true DPI.
+        let font_h = -((if dpi == 0 { 96 } else { dpi } as i32 * 12) / 96);
+        let face = wide("Segoe UI Variable");
         let font = CreateFontW(
             font_h,
             0,
             0,
             0,
-            FW_SEMIBOLD.0 as i32,
+            FW_NORMAL.0 as i32,
             0,
             0,
             0,
@@ -603,19 +611,34 @@ fn paint(hwnd: HWND) {
                 text_color(is_dark)
             }),
         );
-        let mut text_rect = RECT {
+        let mut left_rect = RECT {
             left: pad,
             top: 0,
             right: w - pad,
             bottom: h - pad - bar_h,
         };
-        let mut text_w: Vec<u16> = text.encode_utf16().collect();
+        let mut left_w: Vec<u16> = left_text.encode_utf16().collect();
         DrawTextW(
             mem_dc,
-            &mut text_w,
-            &mut text_rect,
+            &mut left_w,
+            &mut left_rect,
             DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS,
         );
+        if !right_text.is_empty() {
+            let mut right_rect = RECT {
+                left: pad,
+                top: 0,
+                right: w - pad,
+                bottom: h - pad - bar_h,
+            };
+            let mut right_w: Vec<u16> = right_text.encode_utf16().collect();
+            DrawTextW(
+                mem_dc,
+                &mut right_w,
+                &mut right_rect,
+                DT_SINGLELINE | DT_VCENTER | DT_RIGHT,
+            );
+        }
         SelectObject(mem_dc, old_font);
         let _ = DeleteObject(font);
 
