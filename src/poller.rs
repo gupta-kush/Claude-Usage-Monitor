@@ -33,7 +33,9 @@ pub struct SpendSnapshot {
     /// Percent of limit used (0-100), if computable.
     pub percent: Option<f64>,
     pub currency: String,
-    /// Server-reported severity ("normal", ...) if present.
+    /// Server-reported severity ("normal", ...) if present. Not rendered yet;
+    /// kept for threshold notifications in a later phase.
+    #[allow(dead_code)]
     pub severity: Option<String>,
     /// True when the server says the spend limit has been reached.
     pub limit_reached: bool,

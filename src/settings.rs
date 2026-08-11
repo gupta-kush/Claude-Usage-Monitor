@@ -10,8 +10,12 @@ pub struct Settings {
     /// Seconds between polls of the usage endpoint.
     pub poll_interval_secs: u64,
     /// Saved widget position (screen coordinates). None = auto (above tray).
+    /// Used only in the floating fallback when taskbar embedding fails.
     pub window_x: Option<i32>,
     pub window_y: Option<i32>,
+    /// Horizontal distance (px) from the tray-icon area, when embedded in the
+    /// taskbar. 0 = flush against the tray icons.
+    pub tray_offset: i32,
 }
 
 impl Default for Settings {
@@ -20,6 +24,7 @@ impl Default for Settings {
             poll_interval_secs: 60,
             window_x: None,
             window_y: None,
+            tray_offset: 0,
         }
     }
 }
