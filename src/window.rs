@@ -574,12 +574,22 @@ fn paint(hwnd: HWND) {
                 Some(state) => {
                     let guard = state.shared.lock().unwrap();
                     match (&guard.snapshot, &guard.last_error) {
-                        (Some(s), err) => (
-                            format!("{} / {}", s.used_display(), s.limit_display()),
-                            s.percent_display(),
-                            s.percent.unwrap_or(0.0),
-                            err.is_some(),
-                        ),
+                        (Some(s), err) => {
+                            // Only dim when the reading is meaningfully old —
+                            // a minutes-old snapshot during a transient error
+                            // still renders normally.
+                            let old = s
+                                .fetched_at
+                                .elapsed()
+                                .map(|d| d > Duration::from_secs(30 * 60))
+                                .unwrap_or(true);
+                            (
+                                format!("{} / {}", s.used_display(), s.limit_display()),
+                                s.percent_display(),
+                                s.percent.unwrap_or(0.0),
+                                err.is_some() && old,
+                            )
+                        }
                         (None, Some(PollError::RateLimited)) => {
                             ("rate limited…".to_string(), String::new(), 0.0, true)
                         }
@@ -600,16 +610,16 @@ fn paint(hwnd: HWND) {
         let pad = (8.0 * scale) as i32;
         let bar_h = (5.0 * scale).max(3.0) as i32;
 
-        // Text row (upper area). Match the taskbar clock: Segoe UI Variable,
-        // regular weight, at the display's true DPI.
-        let font_h = -((if dpi == 0 { 96 } else { dpi } as i32 * 12) / 96);
+        // Text row (upper area): Segoe UI Variable at the display's true DPI,
+        // slightly larger + semibold for legibility over the taskbar.
+        let font_h = -((if dpi == 0 { 96 } else { dpi } as i32 * 13) / 96);
         let face = wide("Segoe UI Variable");
         let font = CreateFontW(
             font_h,
             0,
             0,
             0,
-            FW_NORMAL.0 as i32,
+            FW_SEMIBOLD.0 as i32,
             0,
             0,
             0,
