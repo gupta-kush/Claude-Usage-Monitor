@@ -1,25 +1,24 @@
 # Claude Monthly Monitor
 
-A lightweight Windows taskbar widget showing your **Claude Enterprise monthly dollar spend** against your seat's monthly limit — a single progress bar, updated every ~60 seconds.
-
-Inspired by (and borrowing battle-tested Win32 patterns from) [CodeZeno/Claude-Code-Usage-Monitor](https://github.com/CodeZeno/Claude-Code-Usage-Monitor), which tracks the 5-hour/7-day percentage windows on subscription plans. This project instead tracks the **monthly `$used / $limit`** exposed for enterprise usage-based seats.
+A lightweight Windows taskbar widget showing **Claude Enterprise monthly dollar spend** against your monthly limit. It's a single progress bar that updates every ~60 seconds.
 
 ## How it works
 
-- Reads your existing Claude Code OAuth credentials from `~/.claude/.credentials.json` (no API key or admin involvement required — it sees only *your* seat).
+- Reads your existing Claude Code OAuth credentials from `~/.claude/.credentials.json` (no API key or admin required).
 - Polls `https://api.anthropic.com/api/oauth/usage` and renders the `spend` block: dollars used, monthly limit, percent, and severity.
-- If the token is expired, it triggers Claude Code's own refresh (by invoking the `claude` CLI) and re-reads the file — the same approach CodeZeno uses.
+- If the token is expired, it triggers Claude Code's own refresh (by invoking the `claude` CLI) and re-reads the file.
 
-> **Note:** this endpoint is undocumented and may change without notice. The widget parses defensively and shows a "stale" state rather than failing if the response shape changes.
+> **Note:** technically Anthropic's endpoint is undocumented and could change anytime.
 
 ## Requirements
 
 - Windows 10/11
 - [Claude Code](https://claude.com/claude-code) installed and signed in to a Claude Enterprise account with usage-based seats
 
-No other runtimes or tools required — the app is a single native executable.
 
 ## Install
+
+The app is a single native executable.
 
 Download `claude-monthly-monitor.exe` from the latest release and run it. Optionally enable **Start with Windows** from the tray menu.
 
