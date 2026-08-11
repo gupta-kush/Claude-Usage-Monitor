@@ -25,21 +25,18 @@ use crate::tray;
 const CLASS_NAME: &str = "ClaudeMonthlyMonitorWidget";
 const WINDOW_TITLE: &str = "Claude Monthly Monitor";
 
-// Base (96-dpi) widget size.
-const BASE_W: i32 = 206;
+// Base (96-dpi) widget size — two rows: text above, segmented bar below.
+// Width hugs the bar (10 segments + gaps) with minimal side padding.
+const BASE_W: i32 = 124;
 const BASE_H: i32 = 40;
 
-// CodeZeno row geometry (MIT): 10 rounded segments, percent left, days right.
+// CodeZeno bar geometry (MIT): 10 rounded segments.
 const SEG_W: i32 = 10;
 const SEG_H: i32 = 13;
 const SEG_GAP: i32 = 1;
 const SEG_COUNT: i32 = 10;
 const CORNER_RADIUS: i32 = 2;
-const PAD: i32 = 6;
-const PCT_W: i32 = 36;
-const LABEL_MARGIN: i32 = 8;
-const BAR_RIGHT_MARGIN: i32 = 6;
-const DAYS_W: i32 = 36;
+const PAD: i32 = 3;
 
 // CodeZeno palette (MIT), theme-aware — Claude terracotta accent (#D97757)
 // with light/dark text and track shades. The "background" is a color key:
@@ -683,29 +680,33 @@ fn paint(hwnd: HWND) {
             return;
         }
 
-        // Percent used, left of the bar (right-aligned against it).
-        let mut pct_rect = RECT {
+        // Top row: "54% used · 20d left", centered.
+        let line = format!("{pct_text} used · {days_text} left");
+        let mut line_rect = RECT {
             left: sc(PAD),
-            top: row_y,
-            right: sc(PAD) + sc(PCT_W),
-            bottom: row_y + seg_h,
+            top: sc(3),
+            right: w - sc(PAD),
+            bottom: sc(3) + sc(17),
         };
-        let mut pct_w: Vec<u16> = pct_text.encode_utf16().collect();
+        let mut line_w: Vec<u16> = line.encode_utf16().collect();
         DrawTextW(
             mem_dc,
-            &mut pct_w,
-            &mut pct_rect,
-            DT_SINGLELINE | DT_VCENTER | DT_RIGHT,
+            &mut line_w,
+            &mut line_rect,
+            DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOCLIP,
         );
 
-        // Segmented bar (CodeZeno, MIT): each segment fully filled, empty, or
-        // partially filled with the fill clipped to the segment's round rect.
+        // Bottom row: segmented bar, centered (CodeZeno, MIT): each segment
+        // fully filled, empty, or partially filled with the fill clipped to
+        // the segment's round rect.
         let accent = if stale { dim_color(is_dark) } else { claude_orange() };
         let track = track_color(is_dark);
-        let bar_x = sc(PAD) + sc(PCT_W) + sc(LABEL_MARGIN);
         let seg_w = sc(SEG_W);
         let seg_gap = sc(SEG_GAP).max(1);
         let corner_r = sc(CORNER_RADIUS);
+        let bar_total = SEG_COUNT * (seg_w + seg_gap) - seg_gap;
+        let bar_x = (w - bar_total) / 2;
+        let bar_y = h - sc(4) - seg_h;
         let percent_clamped = percent.clamp(0.0, 100.0);
         let segment_percent = 100.0 / SEG_COUNT as f64;
 
@@ -715,9 +716,9 @@ fn paint(hwnd: HWND) {
             let seg_end = seg_start + segment_percent;
             let seg_rect = RECT {
                 left: seg_x,
-                top: row_y,
+                top: bar_y,
                 right: seg_x + seg_w,
-                bottom: row_y + seg_h,
+                bottom: bar_y + seg_h,
             };
 
             if percent_clamped >= seg_end {
@@ -731,9 +732,9 @@ fn paint(hwnd: HWND) {
                 if fill_width > 0 {
                     let fill_rect = RECT {
                         left: seg_x,
-                        top: row_y,
+                        top: bar_y,
                         right: seg_x + fill_width,
-                        bottom: row_y + seg_h,
+                        bottom: bar_y + seg_h,
                     };
                     let rgn = CreateRoundRectRgn(
                         seg_rect.left,
@@ -752,22 +753,6 @@ fn paint(hwnd: HWND) {
                 }
             }
         }
-
-        // Days remaining, right of the bar.
-        let text_x = bar_x + SEG_COUNT * (seg_w + seg_gap) - seg_gap + sc(BAR_RIGHT_MARGIN);
-        let mut days_rect = RECT {
-            left: text_x,
-            top: row_y,
-            right: text_x + sc(DAYS_W),
-            bottom: row_y + seg_h,
-        };
-        let mut days_w: Vec<u16> = days_text.encode_utf16().collect();
-        DrawTextW(
-            mem_dc,
-            &mut days_w,
-            &mut days_rect,
-            DT_SINGLELINE | DT_VCENTER | DT_LEFT,
-        );
 
         SelectObject(mem_dc, old_font);
         let _ = DeleteObject(font);

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 description = "Taskbar widget showing Claude Enterprise monthly spend vs limit"
-repository = "https://github.com/kgupta/Claude-Monthly-Monitor"
+repository = "https://github.com/gupta-kush/Claude-Usage-Monitor"
 
 [dependencies]
 ureq = { version = "2", default-features = false, features = ["native-tls", "json", "proxy-from-env"] }
