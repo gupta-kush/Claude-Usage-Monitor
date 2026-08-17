@@ -13,9 +13,9 @@ pub struct Settings {
     /// Used only in the floating fallback when taskbar embedding fails.
     pub window_x: Option<i32>,
     pub window_y: Option<i32>,
-    /// Horizontal distance (physical px) from the taskbar's left edge.
-    /// Default leaves room for the Windows widgets entry point.
-    pub left_offset: i32,
+    /// Horizontal distance (physical px) leftward from the tray-icon area.
+    /// 0 = right-justified, flush against the tray icons.
+    pub tray_offset: i32,
 }
 
 impl Default for Settings {
@@ -24,7 +24,7 @@ impl Default for Settings {
             poll_interval_secs: 60,
             window_x: None,
             window_y: None,
-            left_offset: 180,
+            tray_offset: 0,
         }
     }
 }

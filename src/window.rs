@@ -280,9 +280,9 @@ fn tray_left(taskbar: &TaskbarWindow) -> i32 {
         .unwrap_or(taskbar.rect.right)
 }
 
-/// Overlay the widget on the taskbar band, `left_offset` px from the
-/// taskbar's left edge — next to the Windows widgets entry point (screen
-/// coordinates — we are a popup, not a child).
+/// Overlay the widget on the primary taskbar band, right-justified:
+/// `tray_offset` px left of the tray-icon area (screen coordinates — we are
+/// a popup, not a child).
 fn position_over_taskbar(hwnd: HWND) {
     let Some(s) = state() else { return };
     let Some(taskbar) = primary_taskbar() else {
@@ -293,12 +293,11 @@ fn position_over_taskbar(hwnd: HWND) {
     let taskbar_h = taskbar.rect.bottom - taskbar.rect.top;
     let (w, h) = widget_size(hwnd, taskbar_h);
 
-    // Never run past the tray-icon area on the right.
     let tray_left_screen = tray_left(&taskbar);
     let max_offset = (tray_left_screen - taskbar.rect.left - w - 8).max(0);
-    let offset = s.settings.left_offset.clamp(0, max_offset);
+    let offset = s.settings.tray_offset.clamp(0, max_offset);
 
-    let x = taskbar.rect.left + offset;
+    let x = tray_left_screen - w - 8 - offset;
     let y = taskbar.rect.top + (taskbar_h - h) / 2;
     native_interop::move_window(hwnd, x, y, w, h);
     unsafe {
@@ -425,7 +424,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 s.dragging = true;
                 s.drag_moved = false;
                 s.drag_start_mouse_x = pt.x;
-                s.drag_start_offset = s.settings.left_offset;
+                s.drag_start_offset = s.settings.tray_offset;
                 SetCapture(hwnd);
             }
             LRESULT(0)
@@ -435,13 +434,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let mut pt = POINT::default();
                 let _ = GetCursorPos(&mut pt);
                 if let Some(s) = state() {
-                    // Offset is measured from the taskbar's left edge, so
-                    // dragging right increases it.
-                    let delta = pt.x - s.drag_start_mouse_x;
+                    // Offset is measured leftward from the tray icons, so
+                    // dragging left increases it.
+                    let delta = s.drag_start_mouse_x - pt.x;
                     if delta.abs() > 3 {
                         s.drag_moved = true;
                     }
-                    s.settings.left_offset = (s.drag_start_offset + delta).max(0);
+                    s.settings.tray_offset = (s.drag_start_offset + delta).max(0);
                 }
                 position_over_taskbar(hwnd);
             }
