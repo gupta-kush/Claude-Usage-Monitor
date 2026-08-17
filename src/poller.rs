@@ -192,7 +192,7 @@ struct CachedSnapshot {
 fn cache_path() -> Option<std::path::PathBuf> {
     Some(
         dirs::config_dir()?
-            .join("ClaudeMonthlyMonitor")
+            .join("ClaudeUsageMonitor")
             .join("last_snapshot.json"),
     )
 }

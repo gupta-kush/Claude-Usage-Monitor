@@ -22,8 +22,8 @@ use crate::poller::{self, PollError, SpendSnapshot};
 use crate::settings::{self, Settings};
 use crate::tray;
 
-const CLASS_NAME: &str = "ClaudeMonthlyMonitorWidget";
-const WINDOW_TITLE: &str = "Claude Monthly Monitor";
+const CLASS_NAME: &str = "ClaudeUsageMonitorWidget";
+const WINDOW_TITLE: &str = "Claude Usage Monitor";
 
 // Base (96-dpi) widget size — two rows: text above, segmented bar below.
 // Width hugs the bar (10 segments + gaps) with minimal side padding.
@@ -186,7 +186,7 @@ pub fn run() {
         SetTimer(hwnd, TIMER_REPOSITION_FALLBACK, 30_000, None);
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        tray::add(hwnd, "Claude Monthly Monitor: loading…");
+        tray::add(hwnd, "Claude Usage Monitor: loading…");
 
         let (shared, refresh_now) = {
             let s = state().unwrap();
@@ -207,7 +207,9 @@ pub fn run() {
 // --- Positioning over the taskbar ---
 
 fn primary_taskbar() -> Option<TaskbarWindow> {
-    native_interop::find_taskbars().into_iter().next()
+    // Always the primary monitor's taskbar; fall back to any taskbar found.
+    native_interop::find_primary_taskbar()
+        .or_else(|| native_interop::find_taskbars().into_iter().next())
 }
 
 /// Make every pixel painted in the theme key color fully transparent.
@@ -278,8 +280,9 @@ fn tray_left(taskbar: &TaskbarWindow) -> i32 {
         .unwrap_or(taskbar.rect.right)
 }
 
-/// Overlay the widget on the taskbar band, `tray_offset` px left of the tray
-/// icons (screen coordinates — we are a popup, not a child).
+/// Overlay the widget on the taskbar band, `left_offset` px from the
+/// taskbar's left edge — next to the Windows widgets entry point (screen
+/// coordinates — we are a popup, not a child).
 fn position_over_taskbar(hwnd: HWND) {
     let Some(s) = state() else { return };
     let Some(taskbar) = primary_taskbar() else {
@@ -290,11 +293,12 @@ fn position_over_taskbar(hwnd: HWND) {
     let taskbar_h = taskbar.rect.bottom - taskbar.rect.top;
     let (w, h) = widget_size(hwnd, taskbar_h);
 
+    // Never run past the tray-icon area on the right.
     let tray_left_screen = tray_left(&taskbar);
     let max_offset = (tray_left_screen - taskbar.rect.left - w - 8).max(0);
-    let offset = s.settings.tray_offset.clamp(0, max_offset);
+    let offset = s.settings.left_offset.clamp(0, max_offset);
 
-    let x = tray_left_screen - w - 8 - offset;
+    let x = taskbar.rect.left + offset;
     let y = taskbar.rect.top + (taskbar_h - h) / 2;
     native_interop::move_window(hwnd, x, y, w, h);
     unsafe {
@@ -421,7 +425,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 s.dragging = true;
                 s.drag_moved = false;
                 s.drag_start_mouse_x = pt.x;
-                s.drag_start_offset = s.settings.tray_offset;
+                s.drag_start_offset = s.settings.left_offset;
                 SetCapture(hwnd);
             }
             LRESULT(0)
@@ -431,11 +435,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let mut pt = POINT::default();
                 let _ = GetCursorPos(&mut pt);
                 if let Some(s) = state() {
-                    let delta = s.drag_start_mouse_x - pt.x;
+                    // Offset is measured from the taskbar's left edge, so
+                    // dragging right increases it.
+                    let delta = pt.x - s.drag_start_mouse_x;
                     if delta.abs() > 3 {
                         s.drag_moved = true;
                     }
-                    s.settings.tray_offset = (s.drag_start_offset + delta).max(0);
+                    s.settings.left_offset = (s.drag_start_offset + delta).max(0);
                 }
                 position_over_taskbar(hwnd);
             }
@@ -472,7 +478,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 
 fn tooltip_text() -> String {
     let Some(s) = state() else {
-        return "Claude Monthly Monitor".to_string();
+        return "Claude Usage Monitor".to_string();
     };
     let guard = s.shared.lock().unwrap();
     match (&guard.snapshot, &guard.last_error) {
@@ -487,8 +493,8 @@ fn tooltip_text() -> String {
             snap.used_display(),
             snap.limit_display()
         ),
-        (None, Some(e)) => format!("Claude Monthly Monitor: error {e:?}"),
-        (None, None) => "Claude Monthly Monitor: loading…".to_string(),
+        (None, Some(e)) => format!("Claude Usage Monitor: error {e:?}"),
+        (None, None) => "Claude Usage Monitor: loading…".to_string(),
     }
 }
 

@@ -1,10 +1,10 @@
 //! Minimal file logging for a windows-subsystem app (no console available).
-//! Writes to %TEMP%\claude-monthly-monitor.log when the file's parent exists.
+//! Writes to %TEMP%\claude-usage-monitor.log when the file's parent exists.
 
 use std::io::Write;
 
 pub fn log(msg: impl AsRef<str>) {
-    let Some(path) = std::env::temp_dir().to_str().map(|t| format!("{t}\\claude-monthly-monitor.log")) else {
+    let Some(path) = std::env::temp_dir().to_str().map(|t| format!("{t}\\claude-usage-monitor.log")) else {
         return;
     };
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {

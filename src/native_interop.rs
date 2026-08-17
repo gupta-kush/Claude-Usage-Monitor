@@ -40,6 +40,20 @@ pub fn find_taskbars() -> Vec<TaskbarWindow> {
     taskbars
 }
 
+/// The primary monitor's taskbar is the sole "Shell_TrayWnd" window;
+/// secondary monitors get "Shell_SecondaryTrayWnd".
+pub fn find_primary_taskbar() -> Option<TaskbarWindow> {
+    unsafe {
+        let class = wide_str("Shell_TrayWnd");
+        let hwnd = match FindWindowW(PCWSTR::from_raw(class.as_ptr()), PCWSTR::null()) {
+            Ok(h) if h != HWND::default() => h,
+            _ => return None,
+        };
+        let rect = get_taskbar_rect(hwnd).or_else(|| get_window_rect_safe(hwnd))?;
+        Some(TaskbarWindow { hwnd, rect })
+    }
+}
+
 pub fn find_child_window(parent: HWND, class_name: &str) -> Option<HWND> {
     unsafe {
         let class = wide_str(class_name);

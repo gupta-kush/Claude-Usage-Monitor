@@ -1,4 +1,4 @@
-//! Persistent settings in %APPDATA%\ClaudeMonthlyMonitor\settings.json.
+//! Persistent settings in %APPDATA%\ClaudeUsageMonitor\settings.json.
 
 use std::path::PathBuf;
 
@@ -13,9 +13,9 @@ pub struct Settings {
     /// Used only in the floating fallback when taskbar embedding fails.
     pub window_x: Option<i32>,
     pub window_y: Option<i32>,
-    /// Horizontal distance (px) from the tray-icon area, when embedded in the
-    /// taskbar. 0 = flush against the tray icons.
-    pub tray_offset: i32,
+    /// Horizontal distance (physical px) from the taskbar's left edge.
+    /// Default leaves room for the Windows widgets entry point.
+    pub left_offset: i32,
 }
 
 impl Default for Settings {
@@ -24,7 +24,7 @@ impl Default for Settings {
             poll_interval_secs: 60,
             window_x: None,
             window_y: None,
-            tray_offset: 0,
+            left_offset: 180,
         }
     }
 }
@@ -32,7 +32,7 @@ impl Default for Settings {
 fn settings_path() -> Option<PathBuf> {
     Some(
         dirs::config_dir()? // %APPDATA%
-            .join("ClaudeMonthlyMonitor")
+            .join("ClaudeUsageMonitor")
             .join("settings.json"),
     )
 }
@@ -64,7 +64,7 @@ pub fn set_start_with_windows(enable: bool) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-    const VALUE: &str = "ClaudeMonthlyMonitor";
+    const VALUE: &str = "ClaudeUsageMonitor";
 
     let mut cmd = std::process::Command::new("reg.exe");
     if enable {
@@ -90,7 +90,7 @@ pub fn is_start_with_windows() -> bool {
             "query",
             r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
             "/v",
-            "ClaudeMonthlyMonitor",
+            "ClaudeUsageMonitor",
         ])
         .creation_flags(CREATE_NO_WINDOW)
         .stdout(std::process::Stdio::null())

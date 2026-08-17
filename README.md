@@ -1,4 +1,4 @@
-# Claude Monthly Monitor
+# Claude Usage Monitor
 
 A lightweight Windows taskbar widget showing **Claude Enterprise monthly dollar spend** against your monthly limit. It's a single progress bar that updates every ~60 seconds.
 
@@ -20,7 +20,7 @@ A lightweight Windows taskbar widget showing **Claude Enterprise monthly dollar 
 
 The app is a single native executable.
 
-Download `claude-monthly-monitor.exe` from the latest release and run it. Optionally enable **Start with Windows** from the tray menu.
+Download `claude-usage-monitor.exe` from the latest release and run it. Optionally enable **Start with Windows** from the tray menu.
 
 ## Development
 
